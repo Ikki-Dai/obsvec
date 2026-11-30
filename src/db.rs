@@ -773,10 +773,34 @@ mod tests {
             "other-model"
         );
         // The vector table was recreated with the new dimension.
-        let dim: i64 = conn
-            .query_row("SELECT dim FROM vec_chunks LIMIT 0", [], |r| r.get(0))
-            .unwrap_or(0);
-        assert_eq!(dim, 0);
+        let chunk_id = insert_chunk(
+            &conn,
+            &NewChunk {
+                path: "a.md",
+                heading: "",
+                start_line: 1,
+                end_line: 1,
+                content: "hello",
+                embed_text: "hello",
+                input_hash: "key",
+                token_count: 1,
+            },
+        )
+        .unwrap();
+        insert_vector(&conn, chunk_id, &[0.25; 8]).unwrap();
+
+        let mut stmt = conn
+            .prepare("SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ?1 AND k = 1")
+            .unwrap();
+        let rows: Vec<(i64, f64)> = stmt
+            .query_map(params![f32s_to_blob(&[0.25; 8])], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, chunk_id);
     }
 
     #[test]

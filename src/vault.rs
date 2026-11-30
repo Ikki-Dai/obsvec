@@ -107,8 +107,12 @@ mod tests {
 
     #[test]
     fn relative_path_normalises_windows_separators() {
-        let vault = Path::new(r"C:\vault");
-        let rel = relative_path(vault, Path::new(r"C:\vault\notes\a.md"));
+        // Build the paths with the platform separator so the test asserts the
+        // same thing on Unix and Windows: on Unix a backslash is an ordinary
+        // character in a file name, not a separator.
+        let vault = Path::new("vault");
+        let file = vault.join("notes").join("a.md");
+        let rel = relative_path(vault, &file);
         assert_eq!(rel, "notes/a.md");
     }
 
