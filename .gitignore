@@ -1,0 +1,8 @@
+/target
+/dist
+/.index
+/.zcode
+*.log
+.env
+/api-smoke
+/smoke-vault

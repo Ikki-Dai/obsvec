@@ -1,0 +1,10 @@
+pub mod chunk;
+pub mod cli;
+pub mod commands;
+pub mod config;
+pub mod db;
+pub mod frontmatter;
+pub mod ignore_rules;
+pub mod provider;
+pub mod search;
+pub mod vault;
