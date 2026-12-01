@@ -768,3 +768,134 @@ fn search_reports_no_results_for_an_unknown_term() {
     let json = search_json(&dir, &["绝对不存在的词zzzz"]);
     assert!(json["hits"].as_array().unwrap().is_empty());
 }
+
+/// A note long enough that the chunk count depends on the chunk size.
+fn write_long_note(dir: &TempDir) {
+    let body = "这是一段比较长的中文内容，用来观察不同分块大小带来的差异。".repeat(40);
+    write(&dir.path().join("big.md"), &format!("# 大文件\n\n{body}\n"));
+}
+
+/// Run a dry-run index and return the reported chunk count for `big.md`.
+fn chunk_count_of(dir: &TempDir, extra: &[&str]) -> usize {
+    let mut args = vec![
+        "index",
+        "--vault",
+        dir.path().to_str().unwrap(),
+        "--dry-run",
+        "--verbose",
+    ];
+    args.extend_from_slice(extra);
+    let output = bin().args(&args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let marker = "big.md (";
+    let start = stdout.find(marker).expect("chunk count in output") + marker.len();
+    let end = stdout[start..].find(' ').unwrap() + start;
+    stdout[start..end].parse().unwrap()
+}
+
+#[test]
+fn max_chunk_tokens_changes_the_chunk_count() {
+    let dir = TempDir::new().unwrap();
+    write_long_note(&dir);
+
+    let default = chunk_count_of(&dir, &[]);
+    let small = chunk_count_of(&dir, &["--max-chunk-tokens", "64"]);
+    let medium = chunk_count_of(&dir, &["--max-chunk-tokens", "200"]);
+
+    // Smaller chunks mean more chunks.
+    assert!(small > medium, "small={small} medium={medium}");
+    assert!(medium > default, "medium={medium} default={default}");
+}
+
+#[test]
+fn max_chunk_tokens_out_of_range_is_rejected() {
+    let dir = setup();
+
+    let output = bin()
+        .args([
+            "index",
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "--fts-only",
+            "--max-chunk-tokens",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("64..=4096"), "stderr: {stderr}");
+}
+
+#[test]
+fn max_chunk_tokens_overrides_the_config_file() {
+    let dir = TempDir::new().unwrap();
+    write_long_note(&dir);
+    write(
+        &dir.path().join(".obsvec.toml"),
+        "[index]\nmax_chunk_tokens = 300\n",
+    );
+
+    let from_config = chunk_count_of(&dir, &[]);
+    let from_flag = chunk_count_of(&dir, &["--max-chunk-tokens", "64"]);
+    assert_ne!(from_config, from_flag);
+    assert!(from_flag > from_config);
+}
+
+#[test]
+fn changing_the_chunk_size_requires_a_full_rebuild() {
+    let dir = setup();
+    index(&dir);
+
+    let output = bin()
+        .args([
+            "index",
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "--fts-only",
+            "--max-chunk-tokens",
+            "128",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("chunker settings changed"),
+        "stderr: {stderr}"
+    );
+
+    // An explicit full rebuild adopts the new size ...
+    let output = bin()
+        .args([
+            "index",
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "--fts-only",
+            "--max-chunk-tokens",
+            "128",
+            "--full",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    // ... and the same size is accepted afterwards.
+    let output = bin()
+        .args([
+            "index",
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "--fts-only",
+            "--max-chunk-tokens",
+            "128",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+}

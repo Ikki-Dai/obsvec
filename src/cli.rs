@@ -74,6 +74,14 @@ pub struct IndexArgs {
     /// Only build the full-text index; skip embeddings.
     #[arg(long)]
     pub fts_only: bool,
+    /// Maximum tokens per chunk, overriding [index].max_chunk_tokens.
+    /// Changing it invalidates the existing index; rebuild with --full.
+    #[arg(
+        long,
+        value_name = "TOKENS",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(64..=4096)
+    )]
+    pub max_chunk_tokens: Option<usize>,
     /// Index only these files (repeatable, relative to the vault or absolute).
     /// A missing path removes its existing index entry.
     #[arg(long = "file", value_name = "PATH")]
@@ -146,7 +154,13 @@ pub fn run(cli: Cli) -> Result<()> {
             crate::commands::init::run(&cfg, args.force)
         }
         Command::Index(args) => {
-            let cfg = args.common.resolve()?;
+            let mut cfg = args.common.resolve()?;
+            // The flag wins over the configuration file. The chunker signature
+            // is derived from the effective settings, so a different chunk
+            // size is detected as a settings change and needs a full rebuild.
+            if let Some(max_tokens) = args.max_chunk_tokens {
+                cfg.file.index.max_chunk_tokens = max_tokens;
+            }
             let opts = crate::commands::index::IndexOptions {
                 full: args.full,
                 fts_only: args.fts_only,

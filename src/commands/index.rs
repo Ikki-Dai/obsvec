@@ -538,12 +538,16 @@ fn prepare_file(cfg: &ResolvedConfig, abs: &Path, rel: &str) -> Result<PreparedF
     // embedding input stays inside the model's token limit.
     let base_context = build_context(&title, &tags, rel, "");
     let context_overhead = chunk::estimate_tokens(&base_context) + 80;
+    // The floor keeps a chunk usable even when the metadata context eats the
+    // whole budget, and the ceiling keeps the content budget within the
+    // requested chunk size so the text is never cut short afterwards.
     let budget = cfg
         .file
         .index
         .max_chunk_tokens
         .saturating_sub(context_overhead)
-        .max(80);
+        .max(80)
+        .min(cfg.file.index.max_chunk_tokens);
     let chunks = chunk::chunk(
         &note.body,
         note.body_start_line,

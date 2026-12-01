@@ -52,9 +52,51 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  plan:
+    name: Plan release
+    # A tag usually points at a commit that the branch has already built. The
+    # release then reuses those artifacts instead of compiling the very same
+    # commit a second time.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse_run_id: ${{ steps.lookup.outputs.run_id }}
+    steps:
+      - name: Look for an earlier build of this commit
+        id: lookup
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          CURRENT_RUN: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Only a run that produced both platform artifacts is reusable.
+          for run_id in $(gh run list --workflow build.yml --commit "$SHA" --status success \
+                            --limit 20 --json databaseId --jq '.[].databaseId'); do
+            [ "$run_id" = "$CURRENT_RUN" ] && continue
+            names=$(gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts" \
+                      --jq '[.artifacts[].name] | sort | join(",")')
+            if [ "$names" = "obsvec-linux-x64,obsvec-windows-x64" ]; then
+              echo "Reusing the artifacts of run $run_id"
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No reusable build for $SHA; building from scratch."
+          echo "run_id=" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.name }}
-    needs: check
+    needs: [check, plan]
+    # Skip the build when the tag reuses the artifacts of an earlier run.
+    if: >-
+      always()
+      && needs.check.result == 'success'
+      && (needs.plan.result == 'skipped' || needs.plan.outputs.reuse_run_id == '')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -125,13 +167,27 @@ jobs:
 
   release:
     name: Publish release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, plan, build]
+    if: >-
+      always()
+      && startsWith(github.ref, 'refs/tags/v')
+      && needs.check.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
-      - name: Download artifacts
+      - name: Download the reused artifacts
+        if: needs.plan.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.plan.outputs.reuse_run_id }}
+
+      - name: Download the artifacts of this run
+        if: needs.plan.outputs.reuse_run_id == ''
         uses: actions/download-artifact@v8
         with:
           path: dist
@@ -139,13 +195,22 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # This job does not check out the repository, so point `gh` at the
-          # target repository explicitly instead of relying on a git remote.
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          assets=(
+            dist/obsvec-windows-x64/obsvec-windows-x64.zip
+            dist/obsvec-linux-x64/obsvec-linux-x64.tar.gz
+          )
+          for asset in "${assets[@]}"; do
+            if [ ! -f "$asset" ]; then
+              echo "missing release asset: $asset" >&2
+              exit 1
+            fi
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*/* --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
-            gh release create "$TAG" dist/*/* --title "$TAG" --generate-notes
+            gh release create "$TAG" "${assets[@]}" --title "$TAG" --generate-notes
           fi

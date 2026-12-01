@@ -31,7 +31,7 @@ cargo build --release --locked
 | Windows x64 | `obsvec-windows-x64.zip` |
 | Linux x64 | `obsvec-linux-x64.tar.gz` |
 
-CI 由 [`.github/workflows/build.yml`](.github/workflows/build.yml) 驱动：推送 tag（`v*`）会跑测试并把两个平台的产物挂到 Release 上；普通 push 和 PR 也会跑测试与构建，产物作为 Actions artifact 保留 30 天。
+CI 由 [`.github/workflows/build.yml`](.github/workflows/build.yml) 驱动：普通 push 和 PR 跑测试与构建，产物作为 Actions artifact 保留 30 天；推送 tag（`v*`）时，如果该 commit 之前已经构建过，就直接复用那次构建的产物来发布 Release，不再重复编译；只有找不到可复用产物时才从头构建。
 
 ## 快速开始
 
@@ -60,7 +60,7 @@ obsvec search --no-vector "内存占用"
 | 命令 | 说明 |
 |---|---|
 | `obsvec init [--force]` | 创建索引库、`.obsvec.toml`、`.obsvecignore`；`--force` 重建数据库；vault 里已有 `.gitignore` 时不再生成 `.obsvecignore` |
-| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度（终端里会显示进度条） |
+| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--max-chunk-tokens <N>` 指定分块大小，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度（终端里会显示进度条） |
 | `obsvec search <QUERY>` | 混合检索；`--top-k`、`--tag`（可重复，AND）、`--no-vector`、`--no-rerank`、`--json` |
 | `obsvec tags [--limit N] [--json]` | 列出标签及笔记数 |
 | `obsvec stats [--json]` | 文件/chunk/向量/标签/链接数、库大小、模型 |
@@ -196,6 +196,24 @@ links: [其他笔记]
 - 标签/别名/链接目标进入文件级 FTS，参与检索加权；`--tag` 做精确过滤
 
 `max_chunk_tokens` 是**最终嵌入输入**的预算（含标题/标签/路径/标题路径和正文）。超出预算的代码块会被迫拆分；单批请求失败时客户端会二分重试，隔离并跳过个别超长输入。
+
+分块大小可以在建索引时临时指定，命令行参数优先于配置文件：
+
+```bash
+obsvec index --max-chunk-tokens 512   # 本次按 512 token 分块
+```
+
+取值范围 64–4096。分块大小属于切块参数的一部分，改动会让已有索引失效，需要配合 `--full` 重建：
+
+```bash
+obsvec index --max-chunk-tokens 512 --full
+```
+
+只想看看会分成几块、不落库也不调用 API，用 `--dry-run --verbose`：
+
+```bash
+obsvec index --max-chunk-tokens 128 --dry-run -v
+```
 
 ## 工作原理
 

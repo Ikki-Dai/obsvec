@@ -156,7 +156,10 @@ pub fn ensure_schema(
     if let Some(sig) = current_chunker.as_deref() {
         if sig != chunker_sig {
             if !reset {
-                bail!("chunker settings changed; run `obsvec index --full` to rebuild");
+                bail!(
+                    "chunker settings changed (chunk size / overlap / inline tags); \
+                     run `obsvec index --full` to rebuild"
+                );
             }
             invalidate_cache = true;
         }
