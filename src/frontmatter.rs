@@ -30,6 +30,12 @@ pub struct ParsedNote {
 }
 
 pub fn parse(content: &str) -> ParsedNote {
+    parse_named(content, None)
+}
+
+/// Parse a note. `name` is the path of the file the content came from; it is
+/// used to tell the user which file a broken frontmatter belongs to.
+pub fn parse_named(content: &str, name: Option<&str>) -> ParsedNote {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let lines: Vec<&str> = content.lines().collect();
 
@@ -54,9 +60,14 @@ pub fn parse(content: &str) -> ParsedNote {
                 note.finish();
                 return note;
             }
-            Err(err) => {
-                eprintln!("warning: invalid YAML frontmatter ({err}); indexing as plain text");
-            }
+            Err(err) => match name {
+                Some(name) => eprintln!(
+                    "warning: {name}: invalid YAML frontmatter ({err}); indexing as plain text"
+                ),
+                None => {
+                    eprintln!("warning: invalid YAML frontmatter ({err}); indexing as plain text")
+                }
+            },
         }
     }
 

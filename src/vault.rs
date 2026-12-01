@@ -15,21 +15,7 @@ pub fn collect_markdown(
         bail!("vault directory does not exist: {}", vault.display());
     }
 
-    let walk = crate::ignore_rules::walker(vault, cfg, cli_excludes)?;
-    let mut files = Vec::new();
-    for entry in walk {
-        let entry = entry.context("walk vault")?;
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        if !is_markdown(path) {
-            continue;
-        }
-        files.push(path.to_path_buf());
-    }
-    files.sort();
-    Ok(files)
+    crate::ignore_rules::collect_markdown(vault, cfg, cli_excludes)
 }
 
 pub fn is_markdown(path: &Path) -> bool {

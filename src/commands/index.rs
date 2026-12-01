@@ -196,6 +196,8 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
     };
 
     let mut prepared = Vec::new();
+    // The per-file output of the verbose mode would fight with the bar.
+    let mut progress = progress_bar("read", targets.len(), opts.verbose);
     for (abs, rel) in &targets {
         match prepare_file(cfg, abs, rel) {
             Ok(file) => {
@@ -203,6 +205,7 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
                     if let Some((_, hash)) = existing.get(rel) {
                         if hash == &file.hash {
                             summary.files_skipped += 1;
+                            progress.advance(1);
                             continue;
                         }
                     }
@@ -214,7 +217,9 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
             }
             Err(err) => summary.failures.push(format!("{rel}: {err:#}")),
         }
+        progress.advance(1);
     }
+    progress.finish();
 
     if explicit {
         // The path a delete hook reports may differ in case from the path
@@ -275,6 +280,7 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
         attempted_keys.extend(missing.iter().map(|(key, _)| key.clone()));
 
         let batch_size = cfg.file.embedding.batch_size.max(1);
+        let mut progress = progress_bar("embed", missing.len(), opts.verbose);
         for batch in missing.chunks(batch_size) {
             let results = embed_items(embedder, batch, &mut summary);
             for ((key, _), result) in batch.iter().zip(results) {
@@ -290,9 +296,12 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
                     summary.embedded_texts += 1;
                 }
             }
+            progress.advance(batch.len());
         }
+        progress.finish();
     }
 
+    let mut progress = progress_bar("write", prepared.len(), opts.verbose);
     for file in &prepared {
         let tx = conn.transaction()?;
         db::delete_file_by_path(&tx, &file.path)?;
@@ -345,7 +354,9 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
 
         tx.commit()?;
         summary.files_indexed += 1;
+        progress.advance(1);
     }
+    progress.finish();
 
     if let Some(embedder) = embedder {
         fill_missing_vectors(
@@ -355,6 +366,7 @@ pub fn execute(cfg: &ResolvedConfig, opts: &IndexOptions) -> Result<IndexSummary
             &mut summary,
             &attempted_keys,
             missing_paths.as_deref(),
+            opts.verbose,
         )?;
     }
 
@@ -368,6 +380,7 @@ fn fill_missing_vectors(
     summary: &mut IndexSummary,
     skip_keys: &HashSet<String>,
     path_filter: Option<&[String]>,
+    verbose: bool,
 ) -> Result<()> {
     let missing = db::chunks_missing_vectors(conn, path_filter)?;
     if missing.is_empty() {
@@ -399,6 +412,7 @@ fn fill_missing_vectors(
         .collect();
 
     let batch_size = cfg.file.embedding.batch_size.max(1);
+    let mut progress = progress_bar("embed", to_embed.len(), verbose);
     for batch in to_embed.chunks(batch_size) {
         let results = embed_items(embedder, batch, summary);
         for ((key, _), result) in batch.iter().zip(results) {
@@ -414,7 +428,9 @@ fn fill_missing_vectors(
                 summary.embedded_texts += 1;
             }
         }
+        progress.advance(batch.len());
     }
+    progress.finish();
 
     for (key, (_, ids)) in &grouped {
         if let Some(vector) = cached.get(key) {
@@ -508,7 +524,8 @@ fn record_embedding_failure(summary: &mut IndexSummary, key: &str, message: Stri
 fn prepare_file(cfg: &ResolvedConfig, abs: &Path, rel: &str) -> Result<PreparedFile> {
     let content = vault::read_text(abs)?;
     let hash = vault::sha256_text(&content);
-    let note = frontmatter::parse(&content);
+    // The file name makes a broken frontmatter easy to find.
+    let note = frontmatter::parse_named(&content, Some(rel));
 
     let tags = if cfg.file.index.index_inline_tags {
         note.tags.clone()
@@ -573,6 +590,16 @@ fn prepare_file(cfg: &ResolvedConfig, abs: &Path, rel: &str) -> Result<PreparedF
         frontmatter: note.frontmatter,
         chunks: prepared_chunks,
     })
+}
+
+/// A progress bar for a step of the index run. The verbose mode prints one
+/// line per file, which would end up mixed up with the bar.
+fn progress_bar(label: &str, total: usize, verbose: bool) -> crate::progress::Progress {
+    if verbose {
+        crate::progress::Progress::disabled(label, total)
+    } else {
+        crate::progress::Progress::new(label, total)
+    }
 }
 
 fn build_context(title: &str, tags: &[String], rel: &str, heading: &str) -> String {

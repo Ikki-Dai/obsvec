@@ -10,7 +10,8 @@ Obsidian 本地混合检索 CLI：**SQLite FTS5 + sqlite-vec** 存索引，**远
 - **增量索引**：文件 sha256 跳过未变文件；chunk 级 embedding 缓存，移动/未改内容不重复计费
 - **标题感知切块**：按 `#`~`######` 分节，代码块不切断，保留真实行号
 - **Frontmatter**：`title`、`tags`、`aliases`、`link`/`links`，并保留完整原始 YAML；正文内联 `#tag` 与 `[[wiki link]]` 一并入库
-- **gitignore 语义排除**：内置默认 + `.obsvecignore` + `.obsvec.toml` + `--exclude`
+- **gitignore 语义排除**：内置默认 + 每个目录自己的 ignore 文件（`.obsvecignore`，没有则用 `.gitignore`）+ `.obsvec.toml` + `--exclude`
+- **跟随链接**：符号链接、Windows junction（目录联接）、硬链接都会入库，成环的链接会被跳过
 - **混合检索**：FTS5 关键词 + 向量 KNN + 文件元数据加权 + RRF 融合 + 可选重排；向量/重排不可用时自动降级为纯 FTS
 - 支持 `--json`；`--fts-only` / `--no-vector` 可在没有 API Key 时完整使用
 
@@ -37,8 +38,8 @@ CI 由 [`.github/workflows/build.yml`](.github/workflows/build.yml) 驱动：推
 ```bash
 cd /path/to/your-vault
 
-obsvec init                       # 创建 .index/、.obsvec.toml、.obsvecignore
-export SILICONFLOW_API_KEY="<your-api-key>" # 嵌入与重排共用
+obsvec init                       # 创建 .index/、.obsvec.toml、.obsvecignore（已有 .gitignore 时不覆盖它）
+# 编辑 .obsvec.toml，把 api_key 填上（嵌入与重排共用）
 obsvec index                      # 增量建索引（会调用远程 API）
 obsvec search "sqlite-vec 内存占用"
 obsvec tags
@@ -58,8 +59,8 @@ obsvec search --no-vector "内存占用"
 
 | 命令 | 说明 |
 |---|---|
-| `obsvec init [--force]` | 创建索引库、`.obsvec.toml`、`.obsvecignore`；`--force` 重建数据库 |
-| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度 |
+| `obsvec init [--force]` | 创建索引库、`.obsvec.toml`、`.obsvecignore`；`--force` 重建数据库；vault 里已有 `.gitignore` 时不再生成 `.obsvecignore` |
+| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度（终端里会显示进度条） |
 | `obsvec search <QUERY>` | 混合检索；`--top-k`、`--tag`（可重复，AND）、`--no-vector`、`--no-rerank`、`--json` |
 | `obsvec tags [--limit N] [--json]` | 列出标签及笔记数 |
 | `obsvec stats [--json]` | 文件/chunk/向量/标签/链接数、库大小、模型 |
@@ -72,7 +73,7 @@ obsvec search --no-vector "内存占用"
 如果编辑器或 Agent hook 已经拿到具体文件名，用 `--file` 只处理这些文件，不扫描/比对其他文件内容，也不会删除其他索引：
 
 ```bash
-obsvec index --file "002-业务知识/006-交易/016-app公募基金修改分红方式-业务实现.md"
+obsvec index --file "知识/交易/业务实现.md"
 obsvec index --file notes/a.md --file notes/b.md
 obsvec index --file "notes/a.md"
 obsvec index --file "/path/to/vault/notes/a.md"
@@ -103,13 +104,14 @@ ignore_file = ".obsvecignore"
 max_chunk_tokens = 360
 overlap_tokens = 50
 index_inline_tags = true
+follow_links = true
 
 [embedding]
 kind = "openai"                    # openai | none（预留本地实现）
 base_url = "https://api.siliconflow.cn/v1"
 model = "BAAI/bge-large-zh-v1.5"
 dim = 1024
-api_key_env = "SILICONFLOW_API_KEY"
+api_key = ""                       # 填入你的 API Key（嵌入用）
 batch_size = 16
 query_prefix = "为这个句子生成表示以用于检索相关文章："
 
@@ -117,7 +119,7 @@ query_prefix = "为这个句子生成表示以用于检索相关文章："
 kind = "siliconflow"               # siliconflow | none
 base_url = "https://api.siliconflow.cn/v1"
 model = "BAAI/bge-reranker-v2-m3"
-api_key_env = "SILICONFLOW_API_KEY"
+api_key = ""                       # 填入你的 API Key（重排用）
 top_n = 30
 
 [search]
@@ -131,24 +133,28 @@ meta_top = 20
 
 优先级：**CLI > 环境变量 > `.obsvec.toml` > 内置默认值**。
 
-环境变量：
+环境变量（只覆盖非密钥项）：
 
-- `SILICONFLOW_API_KEY`（或通用回退 `OBSVEC_API_KEY`）
 - `OBSVEC_VAULT`、`OBSVEC_DB`
 - `OBSVEC_EMBEDDING_KIND`、`OBSVEC_EMBEDDING_BASE_URL`、`OBSVEC_EMBEDDING_MODEL`、`OBSVEC_EMBEDDING_DIM`
 - `OBSVEC_RERANK_KIND`、`OBSVEC_RERANK_BASE_URL`、`OBSVEC_RERANK_MODEL`
 
-API Key 只从环境变量读取，不写配置文件。
+**API Key 直接写在 `.obsvec.toml` 的 `api_key` 里**（`[embedding]` 和 `[rerank]` 各一份，嵌入与重排共用同一个 Key 时填两遍）。留空表示没配置，此时用 `--fts-only` / `--no-vector` 仍可完整使用。
+
+> 填了 Key 的 `.obsvec.toml` 不要提交到版本库，建议加进 `.gitignore`。`obsvec config` 打印配置时会把 Key 替换成 `***`。
 
 ## 排除规则
 
-三层叠加，均为 gitignore 语法：
+规则都是 gitignore 语法，优先级从高到低：
 
-1. 内置默认：`.obsidian/`、`.git/`、`.trash/`、`.index/`、`node_modules/`、`target/`、`dist/`、`build/`、`*.excalidraw.md`
-2. `.obsvecignore`（默认文件名可配置）
-3. `.obsvec.toml` 的 `[index].exclude` 与命令行 `--exclude`
+1. **显式排除**：内置默认 + `[index].exclude` + 命令行 `--exclude`
+2. **每个目录自己的 ignore 文件**，从最深的目录往上算：
+   - 目录里有 `.obsvecignore`（文件名可用 `index.ignore_file` 改）就用它
+   - 没有 `.obsvecignore` 就用该目录的 `.gitignore`
 
-同时会读取 vault 内的 `.gitignore`（不要求 vault 是 git 仓库）。
+内置默认：`.obsidian/`、`.git/`、`.trash/`、`.index/`、`node_modules/`、`target/`、`dist/`、`build/`、`*.excalidraw.md`
+
+同一目录下 `.obsvecignore` 与 `.gitignore` 同时存在时，**以 `.obsvecignore` 为准**（`.gitignore` 不再生效）；子目录的规则可以覆盖上级目录的规则。
 
 ```gitignore
 # .obsvecignore
@@ -156,6 +162,17 @@ API Key 只从环境变量读取，不写配置文件。
 日记/2024-*.md
 *.pdf
 ```
+
+> `obsvec init` 只在 vault 里既没有 `.obsvecignore` 也没有 `.gitignore` 时才生成 `.obsvecignore`；已经有 `.gitignore` 时它会继续生效，init 会提示你可以自己建 `.obsvecignore` 来覆盖它。
+
+## 符号链接 / Windows junction
+
+默认跟随链接（`[index].follow_links = true`）：
+
+- 符号链接、Windows junction（目录联接）、硬链接指向的目录与文件都会按链接在 vault 里的路径入库
+- 链接成环（指回上级目录）会被检测出来并跳过，不会无限递归
+- Windows 上可以用 `mklink /J <链接> <目标>` 建 junction，Obsidian 里的附件目录常这么挂
+- 不想跟随链接时把 `follow_links` 设为 `false`
 
 ## Frontmatter 与内联标签
 
@@ -224,7 +241,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-测试覆盖：frontmatter（数组/字符串/畸形 YAML/BOM/`...` 结束符）、内联标签与链接、代码块保护、切块与行号/重叠/预算上限、ignore 规则、配置解析与优先级（CLI > 环境变量 > 配置文件）、SQLite + vec0 读写、向量检索与重排、CLI 端到端（索引/检索/标签过滤/别名/增量/删除/`.obsvecignore`/`--exclude`/dry-run/`init`/`tags`/`config`/错误路径）。
+测试覆盖：frontmatter（数组/字符串/畸形 YAML/BOM/`...` 结束符）、内联标签与链接、代码块保护、切块与行号/重叠/预算上限、ignore 规则（`.obsvecignore` 优先于 `.gitignore`、每个目录独立规则、符号链接跟随与成环跳过）、配置解析与优先级（CLI > 环境变量 > 配置文件、配置文件里的 `api_key`）、SQLite + vec0 读写、向量检索与重排、CLI 端到端（索引/检索/标签过滤/别名/增量/删除/`.obsvecignore`/`--exclude`/dry-run/`init`/`tags`/`config`/错误路径）。
 
 ## 注意
 

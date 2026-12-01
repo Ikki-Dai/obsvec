@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod frontmatter;
 pub mod ignore_rules;
+pub mod progress;
 pub mod provider;
 pub mod search;
 pub mod vault;

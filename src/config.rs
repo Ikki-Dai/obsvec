@@ -29,6 +29,9 @@ pub struct IndexConfig {
     pub max_chunk_tokens: usize,
     pub overlap_tokens: usize,
     pub index_inline_tags: bool,
+    /// Follow symbolic links, Windows junctions and hard links while walking
+    /// the vault. Loops are detected and skipped.
+    pub follow_links: bool,
 }
 
 impl Default for IndexConfig {
@@ -50,6 +53,7 @@ impl Default for IndexConfig {
             max_chunk_tokens: 360,
             overlap_tokens: 50,
             index_inline_tags: true,
+            follow_links: true,
         }
     }
 }
@@ -62,7 +66,8 @@ pub struct EmbeddingConfig {
     pub base_url: String,
     pub model: String,
     pub dim: usize,
-    pub api_key_env: String,
+    /// API key, set directly in the configuration file. Empty means "not set".
+    pub api_key: String,
     pub batch_size: usize,
     pub query_prefix: String,
 }
@@ -74,7 +79,7 @@ impl Default for EmbeddingConfig {
             base_url: "https://api.siliconflow.cn/v1".into(),
             model: "BAAI/bge-large-zh-v1.5".into(),
             dim: 1024,
-            api_key_env: "SILICONFLOW_API_KEY".into(),
+            api_key: String::new(),
             batch_size: 16,
             query_prefix: "为这个句子生成表示以用于检索相关文章：".into(),
         }
@@ -88,7 +93,8 @@ pub struct RerankConfig {
     pub kind: String,
     pub base_url: String,
     pub model: String,
-    pub api_key_env: String,
+    /// API key, set directly in the configuration file. Empty means "not set".
+    pub api_key: String,
     pub top_n: usize,
 }
 
@@ -98,7 +104,7 @@ impl Default for RerankConfig {
             kind: "siliconflow".into(),
             base_url: "https://api.siliconflow.cn/v1".into(),
             model: "BAAI/bge-reranker-v2-m3".into(),
-            api_key_env: "SILICONFLOW_API_KEY".into(),
+            api_key: String::new(),
             top_n: 30,
         }
     }
@@ -256,7 +262,8 @@ fn apply_env(file: &mut FileConfig) -> Result<()> {
 pub fn default_config_toml() -> String {
     let header = "\
 # obsvec configuration
-# API keys are read from environment variables, never from this file.
+# API keys are set here, directly: fill in `api_key` below.
+# Keep this file out of version control once it holds a key.
 # CLI flags override environment variables, which override this file.
 \n";
     let body = toml::to_string_pretty(&FileConfig::default()).unwrap_or_default();
@@ -269,6 +276,14 @@ pub fn default_ignore_contents(ignore_file: &str) -> String {
 # {ignore_file} — gitignore-style rules for obsvec.
 # Built-in defaults already exclude: .obsidian/ .git/ .trash/ .index/
 # node_modules/ target/ dist/ build/ *.excalidraw.md
+#
+# This file also keeps obsvec's own configuration out of the index:
+.obsvec.toml
+{ignore_file}
+#
+# Every directory may hold its own ignore file: a `{ignore_file}` wins over
+# a `.gitignore` in the same directory, and a `.gitignore` is used when the
+# directory has no `{ignore_file}`.
 #
 # Add your own exclusions below, for example:
 # 附件/
@@ -341,25 +356,30 @@ mod tests {
         assert_eq!(parsed.embedding.base_url, default.embedding.base_url);
         assert_eq!(parsed.embedding.model, default.embedding.model);
         assert_eq!(parsed.embedding.dim, default.embedding.dim);
+        assert_eq!(parsed.embedding.api_key, default.embedding.api_key);
         assert_eq!(parsed.embedding.batch_size, default.embedding.batch_size);
         assert_eq!(
             parsed.embedding.query_prefix,
             default.embedding.query_prefix
         );
         assert_eq!(parsed.rerank.kind, default.rerank.kind);
+        assert_eq!(parsed.rerank.api_key, default.rerank.api_key);
         assert_eq!(parsed.rerank.top_n, default.rerank.top_n);
         assert_eq!(parsed.search.top_k, default.search.top_k);
         assert_eq!(parsed.search.rrf_k, default.search.rrf_k);
         assert_eq!(parsed.search.meta_weight, default.search.meta_weight);
+        assert_eq!(parsed.index.follow_links, default.index.follow_links);
         // A missing `[vault] path` must not break the round trip.
         assert_eq!(parsed.vault.path, None);
     }
 
     #[test]
-    fn default_config_toml_does_not_leak_api_keys() {
+    fn default_config_toml_has_an_empty_api_key() {
         let text = default_config_toml();
-        assert!(!text.contains("api_key ="));
-        assert!(text.contains("api_key_env"));
+        // The key is configurable in the file, so the template must show the
+        // field — but it must not ship with a key.
+        assert!(text.contains("api_key = \"\""), "template: {text}");
+        assert!(!text.contains("api_key_env"));
     }
 
     #[test]
@@ -367,6 +387,8 @@ mod tests {
         let text = default_ignore_contents(".obsvecignore");
         assert!(text.contains(".obsvecignore"));
         assert!(text.contains(".obsidian/"));
+        // The configuration file must be kept out of the index.
+        assert!(text.contains(".obsvec.toml"));
     }
 
     #[test]
@@ -468,6 +490,21 @@ mod tests {
         assert_eq!(cfg.file.embedding.kind, "none");
 
         clear_env();
+    }
+
+    #[test]
+    fn reads_the_api_key_from_the_config_file() {
+        let _guard = env_guard();
+        clear_env();
+        let dir = TempDir::new().unwrap();
+        let config = write_config(
+            &dir,
+            "[embedding]\napi_key = \"sk-embed\"\n\n[rerank]\napi_key = \"sk-rerank\"\n",
+        );
+
+        let cfg = ResolvedConfig::load(Some(dir.path()), None, Some(&config)).unwrap();
+        assert_eq!(cfg.file.embedding.api_key, "sk-embed");
+        assert_eq!(cfg.file.rerank.api_key, "sk-rerank");
     }
 
     #[test]

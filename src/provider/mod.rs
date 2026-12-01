@@ -28,7 +28,7 @@ pub fn build_embedder(cfg: &EmbeddingConfig) -> Result<Option<Box<dyn Embedder>>
     match cfg.kind.as_str() {
         "none" => Ok(None),
         "openai" => {
-            let key = api_key(&cfg.api_key_env)?;
+            let key = api_key(&cfg.api_key)?;
             Ok(Some(Box::new(openai_embed::OpenAiEmbedder::new(cfg, key)?)))
         }
         other => {
@@ -41,7 +41,7 @@ pub fn build_reranker(cfg: &RerankConfig) -> Result<Option<Box<dyn Reranker>>> {
     match cfg.kind.as_str() {
         "none" => Ok(None),
         "siliconflow" => {
-            let key = api_key(&cfg.api_key_env)?;
+            let key = api_key(&cfg.api_key)?;
             Ok(Some(Box::new(
                 siliconflow_rerank::SiliconFlowReranker::new(cfg, key)?,
             )))
@@ -52,10 +52,16 @@ pub fn build_reranker(cfg: &RerankConfig) -> Result<Option<Box<dyn Reranker>>> {
     }
 }
 
-pub fn api_key(env_name: &str) -> Result<String> {
-    std::env::var(env_name)
-        .or_else(|_| std::env::var("OBSVEC_API_KEY"))
-        .map_err(|_| anyhow!("missing API key: set {env_name} (or OBSVEC_API_KEY)"))
+/// The API key comes from the configuration file; an empty value counts as
+/// "not configured".
+pub fn api_key(configured: &str) -> Result<String> {
+    let key = configured.trim();
+    if key.is_empty() {
+        return Err(anyhow!(
+            "missing API key: set `api_key` in the obsvec configuration file"
+        ));
+    }
+    Ok(key.to_string())
 }
 
 pub fn normalize(mut vector: Vec<f32>) -> Vec<f32> {

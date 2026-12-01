@@ -172,6 +172,178 @@ fn obsvecignore_excludes_directories() {
 }
 
 #[test]
+fn gitignore_is_used_when_there_is_no_obsvecignore() {
+    let dir = setup();
+    write(
+        &dir.path().join("private/secret.md"),
+        "# secret\n\nGITIGNORED\n",
+    );
+    write(&dir.path().join(".gitignore"), "private/\n");
+
+    index(&dir);
+
+    assert_eq!(stats_json(&dir)["files"], 3);
+    assert!(search_json(&dir, &["GITIGNORED"])["hits"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn the_obsvecignore_wins_over_the_gitignore_of_the_same_directory() {
+    let dir = setup();
+    // The gitignore would exclude the notes, the obsvecignore does not, so
+    // the obsvecignore has the last word.
+    write(&dir.path().join(".gitignore"), "notes/\n");
+    write(&dir.path().join(".obsvecignore"), "private/\n");
+    write(
+        &dir.path().join("private/secret.md"),
+        "# secret\n\nPRIVATE\n",
+    );
+
+    index(&dir);
+
+    // The notes are in, the private directory is out.
+    assert_eq!(stats_json(&dir)["files"], 3);
+    assert!(search_json(&dir, &["嵌套"])["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["path"] == "notes/c.md"));
+    assert!(search_json(&dir, &["PRIVATE"])["hits"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn every_directory_can_hold_its_own_ignore_file() {
+    let dir = setup();
+    write(
+        &dir.path().join("notes/sub/deep.md"),
+        "# deep\n\n目录级别关键词DEEP\n",
+    );
+    write(&dir.path().join("notes/sub/.obsvecignore"), "deep.md\n");
+
+    index(&dir);
+
+    assert_eq!(stats_json(&dir)["files"], 3);
+    assert!(search_json(&dir, &["目录级别关键词DEEP"])["hits"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_notes_are_indexed() {
+    let dir = setup();
+    let outside = TempDir::new().unwrap();
+    write(
+        &outside.path().join("linked.md"),
+        "# linked\n\n链接关键词LINKED\n",
+    );
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+
+    index(&dir);
+
+    assert_eq!(stats_json(&dir)["files"], 4);
+    assert!(search_json(&dir, &["链接关键词LINKED"])["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["path"] == "link/linked.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_back_to_the_vault_does_not_loop() {
+    let dir = setup();
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("notes/loop")).unwrap();
+
+    index(&dir);
+
+    // The walk finishes and every note is indexed exactly once.
+    assert_eq!(stats_json(&dir)["files"], 3);
+}
+
+#[test]
+fn a_broken_frontmatter_names_the_file() {
+    let dir = setup();
+    write(
+        &dir.path().join("broken.md"),
+        "---\ntags: [unclosed\n---\n# 标题\n",
+    );
+
+    let output = bin()
+        .args([
+            "index",
+            "--vault",
+            dir.path().to_str().unwrap(),
+            "--fts-only",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("broken.md"),
+        "the warning must name the file: {stderr}"
+    );
+}
+
+#[test]
+fn the_config_command_hides_the_api_key() {
+    let dir = setup();
+    write(
+        &dir.path().join(".obsvec.toml"),
+        "[embedding]\napi_key = \"sk-super-secret\"\n",
+    );
+
+    let output = bin()
+        .args(["config", "--vault", dir.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("sk-super-secret"), "stdout: {stdout}");
+    assert!(stdout.contains("api_key = \"***\""), "stdout: {stdout}");
+}
+
+#[test]
+fn init_keeps_an_existing_gitignore_in_charge() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join(".gitignore"), "private/\n");
+
+    let output = bin()
+        .args(["init", "--vault", dir.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    // The .gitignore stays in charge, so no .obsvecignore is written.
+    assert!(!dir.path().join(".obsvecignore").exists());
+    assert!(dir.path().join(".obsvec.toml").exists());
+}
+
+#[test]
+fn the_generated_ignore_file_excludes_the_config_file() {
+    let dir = TempDir::new().unwrap();
+
+    let output = bin()
+        .args(["init", "--vault", dir.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    let ignore = fs::read_to_string(dir.path().join(".obsvecignore")).unwrap();
+    assert!(
+        ignore.contains(".obsvec.toml"),
+        "the ignore file must exclude the config: {ignore}"
+    );
+}
+
+#[test]
 fn dry_run_does_not_create_index() {
     let dir = setup();
     let output = bin()
