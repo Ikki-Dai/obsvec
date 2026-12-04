@@ -60,7 +60,7 @@ obsvec search --no-vector "内存占用"
 | 命令 | 说明 |
 |---|---|
 | `obsvec init [--force]` | 创建索引库、`.obsvec.toml`、`.obsvecignore`；`--force` 重建数据库；vault 里已有 `.gitignore` 时不再生成 `.obsvecignore` |
-| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--max-chunk-tokens <N>` 指定分块大小，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度（终端里会显示进度条） |
+| `obsvec index` | 增量索引；`--full` 全量重建，`--fts-only` 只建全文索引，`--chunk-size <N>` 指定分块大小，`--file <PATH>` 单文件/多文件增量，`--dry-run` 只扫描切块，`--exclude` 追加排除，`-v` 输出每文件进度（终端里会显示进度条） |
 | `obsvec search <QUERY>` | 混合检索；`--top-k`、`--tag`（可重复，AND）、`--no-vector`、`--no-rerank`、`--json` |
 | `obsvec tags [--limit N] [--json]` | 列出标签及笔记数 |
 | `obsvec stats [--json]` | 文件/chunk/向量/标签/链接数、库大小、模型 |
@@ -200,19 +200,19 @@ links: [其他笔记]
 分块大小可以在建索引时临时指定，命令行参数优先于配置文件：
 
 ```bash
-obsvec index --max-chunk-tokens 512   # 本次按 512 token 分块
+obsvec index --chunk-size 512   # 本次按 512 token 分块
 ```
 
-取值范围 64–4096。分块大小属于切块参数的一部分，改动会让已有索引失效，需要配合 `--full` 重建：
+取值范围 64–4096（单位是 token）。旧名 `--max-chunk-tokens` 仍然可用，只是帮助里不再显示。分块大小属于切块参数的一部分，改动会让已有索引失效，需要配合 `--full` 重建：
 
 ```bash
-obsvec index --max-chunk-tokens 512 --full
+obsvec index --chunk-size 512 --full
 ```
 
 只想看看会分成几块、不落库也不调用 API，用 `--dry-run --verbose`：
 
 ```bash
-obsvec index --max-chunk-tokens 128 --dry-run -v
+obsvec index --chunk-size 128 --dry-run -v
 ```
 
 ## 工作原理

@@ -799,13 +799,13 @@ fn chunk_count_of(dir: &TempDir, extra: &[&str]) -> usize {
 }
 
 #[test]
-fn max_chunk_tokens_changes_the_chunk_count() {
+fn chunk_size_changes_the_chunk_count() {
     let dir = TempDir::new().unwrap();
     write_long_note(&dir);
 
     let default = chunk_count_of(&dir, &[]);
-    let small = chunk_count_of(&dir, &["--max-chunk-tokens", "64"]);
-    let medium = chunk_count_of(&dir, &["--max-chunk-tokens", "200"]);
+    let small = chunk_count_of(&dir, &["--chunk-size", "64"]);
+    let medium = chunk_count_of(&dir, &["--chunk-size", "200"]);
 
     // Smaller chunks mean more chunks.
     assert!(small > medium, "small={small} medium={medium}");
@@ -813,7 +813,18 @@ fn max_chunk_tokens_changes_the_chunk_count() {
 }
 
 #[test]
-fn max_chunk_tokens_out_of_range_is_rejected() {
+fn the_old_max_chunk_tokens_name_still_works() {
+    let dir = TempDir::new().unwrap();
+    write_long_note(&dir);
+
+    // `--max-chunk-tokens` shipped in v0.2.1; it stays as a hidden alias.
+    let old = chunk_count_of(&dir, &["--max-chunk-tokens", "64"]);
+    let new = chunk_count_of(&dir, &["--chunk-size", "64"]);
+    assert_eq!(old, new);
+}
+
+#[test]
+fn chunk_size_out_of_range_is_rejected() {
     let dir = setup();
 
     let output = bin()
@@ -822,7 +833,7 @@ fn max_chunk_tokens_out_of_range_is_rejected() {
             "--vault",
             dir.path().to_str().unwrap(),
             "--fts-only",
-            "--max-chunk-tokens",
+            "--chunk-size",
             "10",
         ])
         .output()
@@ -833,7 +844,7 @@ fn max_chunk_tokens_out_of_range_is_rejected() {
 }
 
 #[test]
-fn max_chunk_tokens_overrides_the_config_file() {
+fn chunk_size_overrides_the_config_file() {
     let dir = TempDir::new().unwrap();
     write_long_note(&dir);
     write(
@@ -842,7 +853,7 @@ fn max_chunk_tokens_overrides_the_config_file() {
     );
 
     let from_config = chunk_count_of(&dir, &[]);
-    let from_flag = chunk_count_of(&dir, &["--max-chunk-tokens", "64"]);
+    let from_flag = chunk_count_of(&dir, &["--chunk-size", "64"]);
     assert_ne!(from_config, from_flag);
     assert!(from_flag > from_config);
 }
@@ -858,7 +869,7 @@ fn changing_the_chunk_size_requires_a_full_rebuild() {
             "--vault",
             dir.path().to_str().unwrap(),
             "--fts-only",
-            "--max-chunk-tokens",
+            "--chunk-size",
             "128",
         ])
         .output()
@@ -877,7 +888,7 @@ fn changing_the_chunk_size_requires_a_full_rebuild() {
             "--vault",
             dir.path().to_str().unwrap(),
             "--fts-only",
-            "--max-chunk-tokens",
+            "--chunk-size",
             "128",
             "--full",
         ])
@@ -892,7 +903,7 @@ fn changing_the_chunk_size_requires_a_full_rebuild() {
             "--vault",
             dir.path().to_str().unwrap(),
             "--fts-only",
-            "--max-chunk-tokens",
+            "--chunk-size",
             "128",
         ])
         .output()
